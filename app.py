@@ -43,7 +43,21 @@ def _persist_dynamic_tools():
     session_mgr.save_dynamic_tools(registry.get_dynamic_tools_data())
 
 
+def _init_mcp_servers():
+    for server_id, server_cfg in config.MCP_SERVERS.items():
+        try:
+            command = server_cfg.get("command", [])
+            env = server_cfg.get("env")
+            count = registry.register_mcp_server(server_id, command, env)
+            logger.info(
+                "MCP server '%s' initialized with %d tools", server_id, count
+            )
+        except Exception as e:
+            logger.warning("Failed to initialize MCP server '%s': %s", server_id, e)
+
+
 _restore_dynamic_tools()
+_init_mcp_servers()
 
 
 agent = Agent(
@@ -144,9 +158,27 @@ def register_tool():
         return jsonify({"error": "request body must be JSON"}), 400
 
     name = data.get("name", "").strip()
-    description = data.get("description", "").strip()
     tool_type = data.get("type", "http")
 
+    if tool_type == "mcp":
+        server_id = data.get("server_id", "").strip()
+        command = data.get("command", [])
+        env = data.get("env")
+        if not server_id:
+            return jsonify({"error": "server_id is required"}), 400
+        if not command:
+            return jsonify({"error": "command is required"}), 400
+        try:
+            count = registry.register_mcp_server(server_id, command, env)
+            return jsonify({
+                "message": f"MCP server '{server_id}' registered",
+                "tools_count": count,
+            })
+        except Exception as e:
+            logger.exception("Failed to register MCP server")
+            return jsonify({"error": str(e)}), 500
+
+    description = data.get("description", "").strip()
     if not name:
         return jsonify({"error": "name is required"}), 400
     if not description:
@@ -187,9 +219,61 @@ def unregister_tool(name: str):
     return jsonify({"error": "tool not found or cannot be removed"}), 404
 
 
+@app.route("/mcp/servers", methods=["GET"])
+def list_mcp_servers():
+    manager = registry.mcp_manager
+    servers = []
+    if manager:
+        all_tools = manager.list_all_tools()
+        for sid in manager.server_ids:
+            servers.append({
+                "server_id": sid,
+                "connected": True,
+                "tools_count": len(all_tools.get(sid, [])),
+                "tools": all_tools.get(sid, []),
+            })
+    return jsonify({"mcp_servers": servers})
+
+
+@app.route("/mcp/servers", methods=["POST"])
+def add_mcp_server():
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "request body must be JSON"}), 400
+
+    server_id = data.get("server_id", "").strip()
+    command = data.get("command", [])
+    env = data.get("env")
+
+    if not server_id:
+        return jsonify({"error": "server_id is required"}), 400
+    if not command:
+        return jsonify({"error": "command is required"}), 400
+
+    try:
+        count = registry.register_mcp_server(server_id, command, env)
+        return jsonify({
+            "message": f"MCP server '{server_id}' registered",
+            "tools_count": count,
+        })
+    except Exception as e:
+        logger.exception("Failed to add MCP server")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/mcp/servers/<server_id>", methods=["DELETE"])
+def remove_mcp_server(server_id: str):
+    try:
+        registry.unregister_mcp_server(server_id)
+        return jsonify({"message": f"MCP server '{server_id}' removed"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/health", methods=["GET"])
 def health():
     redis_ok = session_mgr.health_check()
+    mcp_servers = len(registry.mcp_manager.server_ids) if registry.mcp_manager else 0
     return jsonify({
         "status": "ok",
         "llm_type": config.LLM_TYPE,
@@ -197,6 +281,7 @@ def health():
         "redis": redis_ok,
         "tools_count": len(registry.list_tools()),
         "dynamic_tools_count": len(registry.get_dynamic_tools_data()),
+        "mcp_servers": mcp_servers,
     })
 
 

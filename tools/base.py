@@ -22,6 +22,8 @@ class ToolDef:
     dangerous: bool = False
     tool_type: str = "function"
     http_config: HttpToolConfig | None = None
+    mcp_server_id: str | None = None
+    mcp_tool_name: str | None = None
 
     def to_dict(self) -> dict:
         result = {
@@ -39,6 +41,10 @@ class ToolDef:
                 "param_location": self.http_config.param_location,
                 "body_template": self.http_config.body_template,
             }
+        if self.mcp_server_id:
+            result["mcp_server_id"] = self.mcp_server_id
+        if self.mcp_tool_name:
+            result["mcp_tool_name"] = self.mcp_tool_name
         return result
 
     @classmethod
@@ -62,4 +68,6 @@ class ToolDef:
                 if http_data
                 else None
             ),
+            mcp_server_id=data.get("mcp_server_id"),
+            mcp_tool_name=data.get("mcp_tool_name"),
         )

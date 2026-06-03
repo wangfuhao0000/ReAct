@@ -29,3 +29,12 @@ TOOL_PLUGIN_DIR = os.path.join(os.path.dirname(__file__), "tools", "plugins")
 DANGEROUS_TOOLS_ENABLED = os.getenv("DANGEROUS_TOOLS_ENABLED", "false").lower() == "true"
 
 FLASK_DEBUG = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+
+MCP_SERVERS = {}
+_mcp_env = os.getenv("MCP_SERVERS", "")
+if _mcp_env:
+    import json as _json
+    try:
+        MCP_SERVERS = _json.loads(_mcp_env)
+    except _json.JSONDecodeError:
+        pass

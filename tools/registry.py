@@ -15,6 +15,15 @@ class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, ToolDef] = {}
         self._dynamic_names: set[str] = set()
+        self._mcp_manager = None
+        self._mcp_tool_map: dict[str, tuple[str, str]] = {}
+
+    def set_mcp_manager(self, manager):
+        self._mcp_manager = manager
+
+    @property
+    def mcp_manager(self):
+        return self._mcp_manager
 
     def register(
         self,
@@ -79,11 +88,59 @@ class ToolRegistry:
             self._dynamic_names.add(td.name)
         return True
 
+    def register_mcp_server(self, server_id: str, command: list[str], env: dict[str, str] | None = None) -> int:
+        if self._mcp_manager is None:
+            from tools.mcp_client import MCPManager
+            self._mcp_manager = MCPManager()
+
+        ok = self._mcp_manager.add_server(server_id, command, env)
+        if not ok:
+            return 0
+
+        count = 0
+        for tool in self._mcp_manager.list_all_tools().get(server_id, []):
+            mcp_tool_name = tool.get("name", "")
+            reg_name = f"mcp_{server_id}_{mcp_tool_name}"
+
+            input_schema = tool.get("inputSchema", {
+                "type": "object",
+                "properties": {},
+            })
+
+            self._tools[reg_name] = ToolDef(
+                name=reg_name,
+                description=tool.get("description", ""),
+                func=None,
+                parameters=input_schema,
+                dangerous=False,
+                tool_type="mcp",
+                mcp_server_id=server_id,
+                mcp_tool_name=mcp_tool_name,
+            )
+            self._mcp_tool_map[reg_name] = (server_id, mcp_tool_name)
+            count += 1
+
+        logger.info("Registered %d MCP tools from server '%s'", count, server_id)
+        return count
+
+    def unregister_mcp_server(self, server_id: str):
+        to_remove = [
+            name for name, t in self._tools.items()
+            if t.tool_type == "mcp" and t.mcp_server_id == server_id
+        ]
+        for name in to_remove:
+            del self._tools[name]
+            self._mcp_tool_map.pop(name, None)
+        if self._mcp_manager:
+            self._mcp_manager.remove_server(server_id)
+
     def unregister(self, name: str) -> bool:
         tool = self._tools.get(name)
         if tool is None:
             return False
         if tool.tool_type == "function" and name not in self._dynamic_names:
+            return False
+        if tool.tool_type == "mcp":
             return False
         del self._tools[name]
         self._dynamic_names.discard(name)
@@ -137,6 +194,12 @@ class ToolRegistry:
 
             if tool.tool_type == "http" and tool.http_config:
                 return _execute_http_tool(tool.http_config, params)
+            elif tool.tool_type == "mcp" and self._mcp_manager:
+                return self._mcp_manager.call_tool(
+                    tool.mcp_server_id,
+                    tool.mcp_tool_name,
+                    params,
+                )
             elif tool.func:
                 return str(tool.func(**params))
             else:
